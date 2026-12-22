@@ -1,8 +1,8 @@
 # Ember Isle Karts 🏁🌋
 
-[![make.fun](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/competitions/best-kart-racer-game-20261222-1600)
-[![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/feriyansyahlubis/kart-racer-game-20261222/rank.svg)](https://make.fun/competitions/best-kart-racer-game-20261222-1600)
-[![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/feriyansyahlubis/kart-racer-game-20261222/reward.svg)](https://make.fun/competitions/best-kart-racer-game-20261222-1600)
+[![make.fun bounty](https://make.fun/badge/best-kart-racer-game-20261222-1600.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+[![rank](https://make.fun/badge/best-kart-racer-game-20261222-1600/feriyansyahlubis/kart-racer-game-20261222/rank.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
+[![reward](https://make.fun/badge/best-kart-racer-game-20261222-1600/feriyansyahlubis/kart-racer-game-20261222/reward.svg)](https://make.fun/bounty/best-kart-racer-game-20261222-1600)
 
 **Volcano kart racing at golden hour.** Eight karts line up on a tropical
 island circuit under a smoking volcano. Grab golden item crates, drift
