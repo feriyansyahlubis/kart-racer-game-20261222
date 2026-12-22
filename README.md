@@ -32,8 +32,9 @@ synthesized with WebAudio.
 - **3 tracks, one cup**: Ember Coast (sunset beach), Palm Canyon, Volcano Ring —
   cup points, standings table, champion screen; or jump into a single race
 - **5 items** from golden crates: 🌶 Chili Turbo, 🚀 Ember Rocket (homing),
-  🛢 Oil Slick, 🫧 Bubble Shield, 🧲 Coin Magnet — trailing racers draw stronger items
-- **Drift-boosts**, boost pads, coin score, off-track slowdown, kart bumping
+  ✦ Oil Slick, 🫧 Bubble Shield, 🧲 Coin Magnet — trailing racers draw stronger items
+- **Drift-boosts**, boost pads, coin score, off-track slowdown, kart bumping,
+  and a brief post-spin grace bubble so one hit can't chain into the next
 - **AI rivals** (Mango, Pepper, Tiki, Coral, Breeze, Kiwi, Plum) with racing
   lines, item use, and gentle rubber-banding — competitive but beatable
 - **Big readable HUD**: lap counter, position, live standings, minimap with

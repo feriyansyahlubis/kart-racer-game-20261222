@@ -228,7 +228,7 @@ const TRACKS = [
     ] },
 ];
 
-let segments = [], trackLength = 0, minimapPts = [];
+let segments = [], trackLength = 0, minimapPts = [], minimapRange = { x: 1, y: 1 };
 function lastY() { return segments.length === 0 ? 0 : segments[segments.length - 1].p2.world.y; }
 function addSegment(curve, y) {
   const n = segments.length;
@@ -316,14 +316,32 @@ function buildMinimap() {
   let x = 0, y = 0, ang = -Math.PI / 2;
   const pts = [];
   for (const seg of segments) {
-    ang += seg.curve * 0.0038;
+    ang += seg.curve * 0.006; // schematic heading gain: bends read as a circuit outline
     x += Math.cos(ang); y += Math.sin(ang);
     pts.push({ x, y });
   }
+  // Raw heading integration rarely returns to its start (net curve != 360°),
+  // which left a long straight closing slash across the minimap. Spread the
+  // closure error evenly along the lap so the outline is a closed circuit.
+  const endX = x, endY = y;
+  for (let i = 0; i < pts.length; i++) {
+    pts[i].x -= endX * i / pts.length;
+    pts[i].y -= endY * i / pts.length;
+  }
   const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
-  minimapPts = pts.map(p => ({ x: (p.x - minX) / Math.max(1, maxX - minX),
-                               y: (p.y - minY) / Math.max(1, maxY - minY) }));
+  // Uniform scale on both axes (centered): independent x/y normalization
+  // stretched the circuit diagonally and lied about its true shape.
+  const span = Math.max(1, maxX - minX, maxY - minY);
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+  // rotate a taller-than-wide outline so its long axis fits the wide box;
+  // rotation + one uniform scale keeps the true proportions either way
+  const rotate = (maxY - minY) > (maxX - minX);
+  minimapPts = pts.map(p => rotate
+    ? { x: (p.y - cy) / span, y: -(p.x - cx) / span }
+    : { x: (p.x - cx) / span, y: (p.y - cy) / span });
+  minimapRange = { x: (rotate ? maxY - minY : maxX - minX) / span,
+                   y: (rotate ? maxX - minX : maxY - minY) / span };
 }
 function findSegment(z) {
   return segments[Math.floor(z / SEG_LEN) % segments.length];
@@ -454,14 +472,14 @@ const PLAYER_COLORS = ['#ff3355', '#ffb300', '#00c2a8', '#3d8bff', '#c65bff', '#
 const ITEMS = {
   chili:  { name: 'CHILI TURBO', icon: '🌶', color: '#ff3355' },
   rocket: { name: 'EMBER ROCKET', icon: '🚀', color: '#ff7a1a' },
-  oil:    { name: 'OIL SLICK', icon: '🛢', color: '#c4b0f0' },
+  oil:    { name: 'OIL SLICK', icon: '✦', color: '#c4b0f0' }, // bright glyph; slot draws a custom slick (barrel emoji rendered near-black)
   shield: { name: 'BUBBLE SHIELD', icon: '🫧', color: '#4dd8ff' },
   magnet: { name: 'COIN MAGNET', icon: '🧲', color: '#ffd166' },
 };
 function makeRacer(name, color, dark, isPlayer, skill) {
   return { name, color, dark, isPlayer, skill,
     z: 0, x: 0, speed: 0, lap: 1, progress: 0, finished: false, finishTime: 0,
-    item: null, itemTimer: 0, boost: 0, spin: 0, shield: 0, magnet: 0,
+    item: null, itemTimer: 0, boost: 0, spin: 0, grace: 0, shield: 0, magnet: 0,
     driftCharge: 0, drifting: 0, steerVis: 0, coins: 0, score: 0,
     aiOffset: (Math.random() * 2 - 1) * 0.45, aiWobble: Math.random() * 10,
     lapStart: 0, bestLap: Infinity, lastLap: 0, position: 8, bumpCool: 0 };
@@ -509,7 +527,7 @@ function useItem(racer) {
   } else if (item === 'oil') {
     const seg = findSegment(racer.z - SEG_LEN * 2);
     seg.slicks.push({ offset: racer.x, owner: racer, age: 0 });
-    if (racer.isPlayer) toast('🛢 OIL SLICK DROPPED', '#cdbcf5');
+    if (racer.isPlayer) toast('✦ OIL SLICK DROPPED', '#cdbcf5');
   } else if (item === 'rocket') {
     const ahead = racers.filter(r => r !== racer && !r.finished && r.progress > racer.progress)
       .sort((a, b) => a.progress - b.progress)[0];
@@ -519,7 +537,9 @@ function useItem(racer) {
   }
 }
 function hitRacer(victim, cause) {
-  if (victim.finished || victim.spin > 0) return;
+  // grace = brief post-spin invulnerability, so one hit cannot chain
+  // straight into a second oil/rocket hit before you can drive again
+  if (victim.finished || victim.spin > 0 || victim.grace > 0) return;
   if (victim.shield > 0) {
     victim.shield = 0;
     spawnParticles(victim, 'bubble', 20);
@@ -532,7 +552,7 @@ function hitRacer(victim, cause) {
   if (victim.isPlayer) {
     AudioSys.hit(); AudioSys.spin();
     addScreenShake(14); hitStop(0.09);
-    toast(cause === 'oil' ? '🛢 OIL SLICK! YOU SPIN!' : '💥 ROCKET HIT! YOU SPIN!', '#ff8fa3');
+    toast(cause === 'oil' ? '✦ OIL SLICK! YOU SPIN!' : '💥 ROCKET HIT! YOU SPIN!', '#ff8fa3');
   }
 }
 // ---------------- game state & juice systems ----------------
@@ -556,7 +576,13 @@ function spawnParticles(racer, kind, count) {
 }
 function addScreenShake(amount) { game.shake = Math.max(game.shake, amount); }
 function hitStop(seconds) { game.hitStopT = Math.max(game.hitStopT, seconds); }
-function toast(text, color = '#fff') { game.toastText = text; game.toastT = 2.2; game.toastColor = color; }
+function toast(text, color = '#fff') {
+  // Never cover the FINISH gantry on the run-in: item/position toasts are
+  // dropped in the last stretch of the final lap (the item slot still shows).
+  if (player && trackLength && player.lap >= TOTAL_LAPS && !player.finished &&
+      TOTAL_LAPS * trackLength - player.progress < SEG_LEN * 80) return;
+  game.toastText = text; game.toastT = 2.2; game.toastColor = color;
+}
 function banner(text, color = '#ffd166') { game.banner = text; game.bannerT = 2.4; game.bannerColor = color; }
 function addFloater(racer, text, color) {
   floaters.push({ z: racer.z, x: racer.x, text, color, life: 1.1 });
@@ -578,7 +604,12 @@ function updateRacerCommon(r, dt) {
   r.shield = Math.max(0, r.shield - dt);
   r.magnet = Math.max(0, r.magnet - dt);
   r.bumpCool = Math.max(0, r.bumpCool - dt);
-  if (r.spin > 0) { r.spin -= dt; r.speed = Math.max(MAX_SPEED * 0.22, r.speed - MAX_SPEED * 1.5 * dt); }
+  r.grace = Math.max(0, r.grace - dt);
+  if (r.spin > 0) {
+    r.spin -= dt;
+    r.speed = Math.max(MAX_SPEED * 0.22, r.speed - MAX_SPEED * 1.5 * dt);
+    if (r.spin <= 0) { r.spin = 0; r.grace = 1.2; } // recovery window starts as the spin ends
+  }
   const prevZ = r.z;
   r.z += r.speed * dt;
   let dz = r.z - prevZ;
@@ -1036,7 +1067,7 @@ function drawCoin(x, y, s, t) {
   ctx.textBaseline = 'alphabetic';
 }
 // --- kart drawing: chunky vector kart + driver, readable at thumbnail size ---
-function drawKart(x, y, s, racer, t) {
+function drawKart(x, y, s, racer, t, showTag = true, tagLift = 0) {
   // s = scale where kart is ~150*s px wide, y = ground line
   const w = 150 * s, h = 118 * s;
   const spinA = racer.spin > 0 ? Math.sin((0.9 - racer.spin) * 16) * 0.9 : 0;
@@ -1120,16 +1151,24 @@ function drawKart(x, y, s, racer, t) {
     ctx.fillStyle = 'rgba(255,255,255,0.75)';
     ctx.beginPath(); ctx.ellipse(-w * 0.3, -h * 1.0, w * 0.13, h * 0.07, -0.6, 0, Math.PI * 2); ctx.fill();
   }
+  // post-spin grace: blinking dashed bubble = briefly untouchable
+  if (racer.grace > 0 && racer.spin <= 0) {
+    const blink = 0.35 + 0.4 * Math.abs(Math.sin(t * 11));
+    ctx.strokeStyle = `rgba(174,233,255,${blink})`; ctx.lineWidth = 3.5 * s;
+    ctx.setLineDash([12 * s, 9 * s]);
+    ctx.beginPath(); ctx.arc(0, -h * 0.62, w * 0.66, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
   ctx.restore();
-  // name tag for rivals (and YOU marker)
-  if (s > 0.32) {
-    ctx.font = `900 ${Math.max(13, 21 * s)}px "Trebuchet MS", sans-serif`;
+  // name tag (caller decides visibility so packed grids don't stack tags)
+  if (showTag && s > 0.32) {
+    ctx.font = `900 ${clamp(19 * s, 12, 20)}px "Trebuchet MS", sans-serif`;
     ctx.textAlign = 'center';
     const label = racer.isPlayer ? '▼ YOU' : racer.name;
     ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(20,8,40,0.85)';
-    ctx.strokeText(label, x, y - h * 1.42);
+    ctx.strokeText(label, x, y - h * 1.42 - tagLift);
     ctx.fillStyle = racer.isPlayer ? '#ffd166' : '#ffffff';
-    ctx.fillText(label, x, y - h * 1.42);
+    ctx.fillText(label, x, y - h * 1.42 - tagLift);
   }
 }
 function renderRace(track, t, camZ, camX, drawPlayerBig, camH = CAM_H, camBaseY = null) {
@@ -1181,10 +1220,16 @@ function renderRace(track, t, camZ, camX, drawPlayerBig, camH = CAM_H, camBaseY 
     }
     for (const slick of seg.slicks) {
       const px = sx + scale * slick.offset * ROAD_W * W / 2;
-      ctx.fillStyle = 'rgba(24,16,40,0.88)';
-      ctx.beginPath(); ctx.ellipse(px, sy, sw * 0.2, Math.max(2, sw * 0.045), 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = 'rgba(160,120,255,0.5)';
-      ctx.beginPath(); ctx.ellipse(px - sw * 0.05, sy - 1, sw * 0.08, Math.max(1, sw * 0.018), 0, 0, Math.PI * 2); ctx.fill();
+      const srx = sw * 0.2, sry = Math.max(2, sw * 0.045);
+      // glossy violet puddle with a bright rim — a near-black blob vanished
+      // against the dark road at speed
+      ctx.fillStyle = 'rgba(74,44,128,0.92)';
+      ctx.beginPath(); ctx.ellipse(px, sy, srx, sry, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(230,214,255,0.95)'; ctx.lineWidth = Math.max(1.5, sw * 0.012); ctx.stroke();
+      ctx.fillStyle = 'rgba(196,176,240,0.75)';
+      ctx.beginPath(); ctx.ellipse(px + srx * 0.35, sy, srx * 0.4, sry * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath(); ctx.ellipse(px - srx * 0.42, sy - sry * 0.35, srx * 0.3, Math.max(1, sry * 0.28), -0.25, 0, Math.PI * 2); ctx.fill();
     }
     for (const sp of seg.sprites) {
       if (sp.kind === 'arch') { drawArch(sx, sy, sw * 1.06, t); continue; }
@@ -1217,6 +1262,7 @@ function renderRace(track, t, camZ, camX, drawPlayerBig, camH = CAM_H, camBaseY 
   for (const rk of rockets) actors.push({ kind: 'rocket', rk, d: relZ(rk.z) });
   for (const p of particles) actors.push({ kind: 'particle', p, d: relZ(p.z) });
   actors.sort((a, b) => b.d - a.d);
+  const drawnTags = [];
   for (const a of actors) {
     if (a.d > DRAW_DIST * SEG_LEN || a.d < SEG_LEN * 0.2) continue;
     const seg = findSegment(camZ + a.d);
@@ -1230,7 +1276,19 @@ function renderRace(track, t, camZ, camX, drawPlayerBig, camH = CAM_H, camBaseY 
     if (a.kind === 'kart') {
       const kx = roadX + a.r.x * roadW;
       const ks = clamp(scale * 5200, 0.05, 1.6);
-      if (roadY < seg.clip + 160) drawKart(kx, roadY, ks, a.r, t);
+      if (roadY < seg.clip + 160) {
+        const onGrid = game.mode === 'title' || game.mode === 'countdown';
+        let showTag = onGrid ? (a.r.isPlayer || a.r.position <= 3)
+                             : a.d < SEG_LEN * 30;
+        const tagLift = onGrid ? (a.r.isPlayer ? 38 : (a.r.position % 2) * 24) : 0;
+        if (showTag && ks > 0.32) {
+          const tagY = roadY - 118 * ks * 1.42 - tagLift;
+          if (!a.r.isPlayer && drawnTags.some(p => Math.abs(p.x - kx) < 96 && Math.abs(p.y - tagY) < 30))
+            showTag = false;
+          else drawnTags.push({ x: kx, y: tagY });
+        }
+        drawKart(kx, roadY, ks, a.r, t, showTag, tagLift);
+      }
     } else if (a.kind === 'rocket') {
       const kx = roadX + a.rk.x * roadW, ky = roadY - clamp(scale * 2600, 4, 90);
       const s = clamp(scale * 3000, 0.08, 1.2);
@@ -1309,10 +1367,14 @@ function hudPanel(x, y, w, h) {
 }
 function drawMinimap(x, y, w, h) {
   hudPanel(x - 10, y - 10, w + 20, h + 20);
+  // one pixel scale for both axes, centered — the outline keeps the
+  // circuit's true proportions inside the 184x128 box
+  const ms = Math.min(w / Math.max(0.05, minimapRange.x), h / Math.max(0.05, minimapRange.y)) * 0.94;
+  const mmX = p => x + w / 2 + p.x * ms, mmY = p => y + h / 2 + p.y * ms;
   ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.lineWidth = 7; ctx.lineJoin = 'round';
   ctx.beginPath();
   minimapPts.forEach((p, i) => {
-    const px = x + p.x * w, py = y + p.y * h;
+    const px = mmX(p), py = mmY(p);
     if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
   });
   ctx.closePath(); ctx.stroke();
@@ -1321,9 +1383,29 @@ function drawMinimap(x, y, w, h) {
     const idx = Math.floor(((r.z % trackLength) + trackLength) % trackLength / SEG_LEN) % minimapPts.length;
     const p = minimapPts[idx];
     ctx.fillStyle = r.color;
-    ctx.beginPath(); ctx.arc(x + p.x * w, y + p.y * h, r.isPlayer ? 8 : 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(mmX(p), mmY(p), r.isPlayer ? 8 : 6, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
   }
+}
+function drawOilIcon(cx, cy, r) {
+  // hand-drawn glossy slick + droplet: the barrel emoji rendered near-black
+  // in the slot, so oil read as an empty/dark item at a glance
+  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.3, r * 0.1, cx, cy, r);
+  g.addColorStop(0, '#d9c8ff'); g.addColorStop(0.45, '#8b5cf6'); g.addColorStop(1, '#4a2c80');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.28, r * 0.95, r * 0.52, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(240,230,255,0.95)'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.beginPath(); ctx.ellipse(cx - r * 0.42, cy + r * 0.12, r * 0.34, r * 0.13, -0.3, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#b388ff';
+  ctx.beginPath();
+  ctx.moveTo(cx + r * 0.3, cy - r * 0.95);
+  ctx.quadraticCurveTo(cx + r * 0.72, cy - r * 0.25, cx + r * 0.3, cy - r * 0.12);
+  ctx.quadraticCurveTo(cx - r * 0.12, cy - r * 0.25, cx + r * 0.3, cy - r * 0.95);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(240,230,255,0.9)'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.beginPath(); ctx.arc(cx + r * 0.18, cy - r * 0.38, r * 0.09, 0, Math.PI * 2); ctx.fill();
 }
 function drawHUD(track) {
   // LAP — huge, top-left
@@ -1366,8 +1448,11 @@ function drawHUD(track) {
   hudPanel(W - 274, H - 150, 252, 128);
   if (player.item) {
     const it = ITEMS[player.item];
-    ctx.font = '64px "Segoe UI Emoji", sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText(it.icon, W - 148, H - 84);
+    if (player.item === 'oil') drawOilIcon(W - 148, H - 104, 34);
+    else {
+      ctx.font = '64px "Segoe UI Emoji", sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(it.icon, W - 148, H - 84);
+    }
     bigText(it.name, W - 148, H - 40, 25, it.color, 'center');
     bigText('[SPACE] USE', W - 148, H - 132, 18, '#ffffff', 'center');
   } else {
@@ -1395,14 +1480,22 @@ function drawBannerAndToast() {
     const t = 1 - game.bannerT / 2.4;
     const scale = easeOutBack(clamp(t * 3, 0, 1));
     ctx.save();
-    ctx.translate(W / 2, H * 0.37); ctx.scale(scale, scale);
+    ctx.translate(W / 2, H * 0.375); ctx.scale(scale, scale); // below timer panel, above gantry beam
     ctx.globalAlpha = clamp(game.bannerT / 0.5, 0, 1);
-    bigText(game.banner, 0, 0, 84, game.bannerColor, 'center');
+    bigText(game.banner, 0, 0, 66, game.bannerColor, 'center');
     ctx.restore(); ctx.globalAlpha = 1;
   }
   if (game.toastT > 0) {
+    // low, compact pill below the horizon/gantry sightline, on a dark panel
+    // so it stays readable without masking the track or the FINISH arch
     ctx.globalAlpha = clamp(game.toastT / 0.4, 0, 1);
-    bigText(game.toastText, W / 2, H * 0.475, 40, game.toastColor, 'center');
+    ctx.font = '900 30px "Trebuchet MS", sans-serif';
+    const tw = ctx.measureText(game.toastText).width;
+    const ty = H * 0.555; // below the gantry beam, above the YOU tag
+    ctx.fillStyle = 'rgba(24,8,44,0.68)';
+    ctx.beginPath(); ctx.roundRect(W / 2 - tw / 2 - 22, ty - 38, tw + 44, 52, 26); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,209,102,0.65)'; ctx.lineWidth = 2.5; ctx.stroke();
+    bigText(game.toastText, W / 2, ty, 30, game.toastColor, 'center');
     ctx.globalAlpha = 1;
   }
 }
@@ -1656,10 +1749,7 @@ function frame(ts) {
 setupRace(0);
 showOverlay('titleMenu');
 requestAnimationFrame(frame);
-// read-only state handle (handy for automated playtests; not a cheat)
-window.EMBER = { game, get player() { return player; }, get racers() { return racers; },
-  get trackLength() { return trackLength; }, SEG_LEN, TOTAL_LAPS,
-  curveAt: dz => findSegment(player.z + dz).curve };
+// No debug/state export on window: game state stays inside this closure.
 </script>
 </body>
 </html>
